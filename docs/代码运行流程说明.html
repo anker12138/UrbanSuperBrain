@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Urban Super Brain - 代码运行流程说明</title>
+  <style>
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      line-height: 1.7;
+      margin: 0;
+      color: #1f2937;
+      background: #f8fafc;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+      background: #ffffff;
+    }
+    h1, h2, h3 {
+      color: #0f172a;
+      margin-top: 26px;
+    }
+    h1 { margin-top: 6px; }
+    .muted { color: #475569; }
+    .card {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin: 14px 0;
+      background: #f8fafc;
+    }
+    .flow {
+      padding: 12px;
+      border-radius: 8px;
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      font-weight: 600;
+    }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    ul { padding-left: 22px; }
+    .step-title {
+      margin-bottom: 6px;
+      font-weight: 700;
+    }
+    .footer {
+      margin-top: 30px;
+      color: #64748b;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Urban Super Brain 代码运行流程说明</h1>
+    <p class="muted">这份文档用于帮助你快速理解：用户提问之后，系统代码在每个节点到底做了什么。</p>
+
+    <h2>1. 程序入口</h2>
+    <div class="card">
+      <p>入口文件：<code>src/urban_super_brain/main.py</code></p>
+      <ul>
+        <li>先执行 <code>build_agent_graph()</code> 构建并编译 LangGraph。</li>
+        <li>再通过 <code>app.invoke({...})</code> 传入用户请求触发完整流程。</li>
+        <li>最终打印 <code>intent</code>、<code>selected_tools</code>、<code>answer</code>、<code>compliance</code>、<code>metrics</code>。</li>
+      </ul>
+    </div>
+
+    <h2>2. 主流程节点顺序</h2>
+    <div class="flow">
+      START → intent_router → task_decomposer → tool_selector → retriever → analyzer → synthesizer → compliance → reflection → END
+    </div>
+
+    <h2>3. 运行时组件（RuntimeContext）</h2>
+    <div class="card">
+      <ul>
+        <li><code>settings</code>：全局参数（如 <code>top_k_retrieval</code>）</li>
+        <li><code>registry</code>：工具注册中心</li>
+        <li><code>memory</code>：长期记忆管理（当前为内存实现）</li>
+        <li><code>compliance_guard</code>：合规审查器</li>
+        <li><code>reflection_engine</code>：自我反思引擎</li>
+      </ul>
+    </div>
+
+    <h2>4. 节点级执行逻辑</h2>
+
+    <div class="card">
+      <div class="step-title">4.1 intent_router（意图识别）</div>
+      <ul>
+        <li>包含“政策” → <code>policy_lookup</code></li>
+        <li>包含“拥堵/流量” → <code>traffic_diagnosis</code></li>
+        <li>否则 → <code>trend_analysis</code></li>
+      </ul>
+      <p>写回：<code>state["intent"]</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.2 task_decomposer（任务分解）</div>
+      <ul>
+        <li>固定子任务链：<code>s1(evidence_retrieval)</code> → <code>s2(analysis)</code> → <code>s3(synthesis)</code></li>
+        <li>根据意图/关键词选择模态。</li>
+      </ul>
+      <p>写回：<code>subtasks</code>、<code>selected_modalities</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.3 tool_selector（工具选择）</div>
+      <p>通过 <code>ToolRegistry.select_tools()</code> 按模态映射选取工具。</p>
+      <p>当前常见返回：<code>coarse_retriever</code>、<code>raw_analysis</code></p>
+      <p>写回：<code>selected_tools</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.4 retriever（粗粒度证据检索）</div>
+      <ul>
+        <li>按模态过滤候选记录</li>
+        <li>基于 <code>query.lower().split()</code> 做空格分词</li>
+        <li>计算关键词重叠率得分，返回 Top-K 证据</li>
+      </ul>
+      <p>写回：<code>evidence</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.5 analyzer（细粒度分析）</div>
+      <p>逐条证据调用 <code>RawAnalysisTool.analyze()</code>：</p>
+      <ul>
+        <li>白名单模态（视频/遥感/街景/交通/网络流量）走细粒度分析提示</li>
+        <li>其他模态返回“未启用细粒度分析”提示</li>
+      </ul>
+      <p>写回：<code>analysis_results</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.6 synthesizer（回答生成）</div>
+      <ul>
+        <li>无证据：返回“未检索到足够证据”</li>
+        <li>有证据：拼接证据摘要与分析结果</li>
+      </ul>
+      <p>写回：<code>answer</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.7 compliance（合规审查）</div>
+      <ul>
+        <li>高风险词（身份证/手机号/phone）→ block</li>
+        <li>中风险词（精确坐标/exact location）→ mask</li>
+        <li>其他 → warn</li>
+      </ul>
+      <p>写回：<code>compliance</code>、<code>warnings</code>，必要时改写 <code>answer</code></p>
+    </div>
+
+    <div class="card">
+      <div class="step-title">4.8 reflection（自我反思 + 长期记忆写入）</div>
+      <ul>
+        <li>计算 <code>traceability_score</code>、<code>tool_diversity_score</code>、<code>compliance_score</code></li>
+        <li>生成下一轮优化建议 <code>next_actions</code></li>
+        <li>将 query/answer/tools/metrics 写入长期记忆</li>
+      </ul>
+      <p>写回：<code>metrics</code></p>
+    </div>
+
+    <h2>5. 实际示例：用户输入后如何执行</h2>
+    <div class="card">
+      <p><strong>用户问题：</strong><code>请分析 拥堵 政策 高峰 流量 路口 并给出治理建议</code></p>
+      <ol>
+        <li>识别为 <code>policy_lookup</code>（命中“政策”）。</li>
+        <li>分解为 <code>s1→s2→s3</code>，并选择政策相关模态。</li>
+        <li>选择工具 <code>coarse_retriever</code> + <code>raw_analysis</code>。</li>
+        <li>检索到政策类证据（以及可能的交通相关证据）。</li>
+        <li>执行分析，生成各模态 findings。</li>
+        <li>合成回答文本。</li>
+        <li>做合规判定（无高/中风险时通常为低风险告警）。</li>
+        <li>计算反思指标并写长期记忆。</li>
+      </ol>
+    </div>
+
+    <h2>6. 调试时最重要的状态字段</h2>
+    <div class="card">
+      <p><code>intent</code>、<code>selected_modalities</code>、<code>selected_tools</code>、<code>evidence</code>、<code>analysis_results</code>、<code>answer</code>、<code>compliance</code>、<code>warnings</code>、<code>metrics</code></p>
+    </div>
+
+    <h2>7. 当前版本注意点</h2>
+    <div class="card">
+      <ul>
+        <li>检索分词依赖空格切分：连续中文句子可能命中率较低。</li>
+        <li>长期记忆是进程内存：重启后数据不会保留。</li>
+      </ul>
+    </div>
+
+    <h2>8. 运行命令</h2>
+    <div class="card">
+      <p><code>python -m urban_super_brain.main</code></p>
+    </div>
+
+    <p class="footer">文档生成时间：2026-03-06。该说明与当前代码实现一致，可作为开发和演示手册。</p>
+  </div>
+</body>
+</html>

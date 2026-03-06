@@ -1,0 +1,57 @@
+# ===== Python bytecode / cache =====
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ===== Build / packaging =====
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# ===== Virtual environments =====
+.venv/
+venv/
+ENV/
+env/
+
+# ===== Dependency / tool caches =====
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.pyre/
+.nox/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+
+# ===== Jupyter =====
+.ipynb_checkpoints/
+
+# ===== Logs / runtime files =====
+*.log
+logs/
+*.pid
+*.seed
+
+# ===== Environment / secrets =====
+.env
+.env.*
+!.env.example
+
+# ===== IDE / editor =====
+.idea/
+.vscode/
+
+# ===== OS files =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Local data / outputs (按需保留) =====
+data/
+outputs/
+tmp/
+temp/

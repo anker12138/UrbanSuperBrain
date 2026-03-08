@@ -7,8 +7,8 @@ from langgraph.graph import END, START, StateGraph
 from .compliance import ComplianceGuard
 from .config import ALL_MODALITIES, AgentSettings
 from .memory import MemoryManager
-from .models import AnalysisRequest
 from .reflection import ReflectionEngine
+from .skills import MultimodalRetrievalAnalysisSkill, SkillContext, SkillRegistry
 from .state import AgentState
 from .tools import CoarseRetriever, RawAnalysisTool, ToolRegistry
 from .tools.retrieval import build_demo_records
@@ -50,6 +50,7 @@ def _decompose_tasks(state: AgentState) -> AgentState:
 class RuntimeContext:
     settings: AgentSettings
     registry: ToolRegistry
+    skill_registry: SkillRegistry
     memory: MemoryManager
     compliance_guard: ComplianceGuard
     reflection_engine: ReflectionEngine
@@ -61,28 +62,45 @@ def _select_tools(state: AgentState, runtime: RuntimeContext) -> AgentState:
     return state
 
 
-def _retrieve_evidence(state: AgentState, runtime: RuntimeContext) -> AgentState:
-    retriever = runtime.registry.get("coarse_retriever")
-    evidence = retriever.retrieve(
+def _select_skill(state: AgentState, runtime: RuntimeContext) -> AgentState:
+    selected_modalities = state.get("selected_modalities", list(ALL_MODALITIES))
+    skill_name = runtime.skill_registry.choose(
         query=state["query"],
-        modalities=state.get("selected_modalities", list(ALL_MODALITIES)),
-        top_k=runtime.settings.top_k_retrieval,
+        intent=state.get("intent", "trend_analysis"),
+        selected_modalities=selected_modalities,
     )
-    state["evidence"] = evidence
+    state["selected_skill"] = skill_name
     return state
 
 
-def _run_analysis(state: AgentState, runtime: RuntimeContext) -> AgentState:
-    analyzer = runtime.registry.get("raw_analysis")
-    results = []
-    for evidence in state.get("evidence", []):
-        request = AnalysisRequest(
-            query=state["query"],
-            modality=evidence.modality,
-            context={"evidence_doc_id": evidence.doc_id},
-        )
-        results.append(analyzer.analyze(request))
-    state["analysis_results"] = results
+def _run_skill(state: AgentState, runtime: RuntimeContext) -> AgentState:
+    selected_modalities = state.get("selected_modalities", list(ALL_MODALITIES))
+    skill_name = state.get("selected_skill")
+
+    if not skill_name:
+        state["evidence"] = []
+        state["analysis_results"] = []
+        state["skill_diagnostics"] = {
+            "skill_type": "none",
+            "hint": "No skill selected by registry.",
+        }
+        return state
+
+    skill = runtime.skill_registry.get(skill_name)
+    result = skill.execute(
+        query=state["query"],
+        selected_modalities=selected_modalities,
+        context=SkillContext(settings=runtime.settings, tool_registry=runtime.registry),
+    )
+
+    state["evidence"] = result.evidence
+    state["analysis_results"] = result.analysis_results
+    state["skill_diagnostics"] = result.diagnostics
+
+    # Include skill-defined tool set while keeping preselected tools for traceability.
+    preselected_tools = set(state.get("selected_tools", []))
+    preselected_tools.update(result.selected_tools)
+    state["selected_tools"] = sorted(preselected_tools)
     return state
 
 
@@ -161,9 +179,13 @@ def build_agent_graph(settings: AgentSettings | None = None):
         modalities=list(ALL_MODALITIES),
     )
 
+    skill_registry = SkillRegistry()
+    skill_registry.register(MultimodalRetrievalAnalysisSkill())
+
     runtime = RuntimeContext(
         settings=runtime_settings,
         registry=registry,
+        skill_registry=skill_registry,
         memory=MemoryManager(),
         compliance_guard=ComplianceGuard(runtime_settings.compliance),
         reflection_engine=ReflectionEngine(),
@@ -173,8 +195,8 @@ def build_agent_graph(settings: AgentSettings | None = None):
     graph.add_node("intent_router", _route_intent)
     graph.add_node("task_decomposer", _decompose_tasks)
     graph.add_node("tool_selector", lambda state: _select_tools(state, runtime))
-    graph.add_node("retriever", lambda state: _retrieve_evidence(state, runtime))
-    graph.add_node("analyzer", lambda state: _run_analysis(state, runtime))
+    graph.add_node("skill_selector", lambda state: _select_skill(state, runtime))
+    graph.add_node("skill_runner", lambda state: _run_skill(state, runtime))
     graph.add_node("synthesizer", _synthesize_answer)
     graph.add_node("compliance", lambda state: _compliance_review(state, runtime))
     graph.add_node("reflection", lambda state: _reflection_and_memory(state, runtime))
@@ -182,9 +204,9 @@ def build_agent_graph(settings: AgentSettings | None = None):
     graph.add_edge(START, "intent_router")
     graph.add_edge("intent_router", "task_decomposer")
     graph.add_edge("task_decomposer", "tool_selector")
-    graph.add_edge("tool_selector", "retriever")
-    graph.add_edge("retriever", "analyzer")
-    graph.add_edge("analyzer", "synthesizer")
+    graph.add_edge("tool_selector", "skill_selector")
+    graph.add_edge("skill_selector", "skill_runner")
+    graph.add_edge("skill_runner", "synthesizer")
     graph.add_edge("synthesizer", "compliance")
     graph.add_edge("compliance", "reflection")
     graph.add_edge("reflection", END)

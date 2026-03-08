@@ -13,8 +13,10 @@ class AgentState(TypedDict, total=False):
     subtasks: list[dict[str, Any]]
     selected_modalities: list[str]
     selected_tools: list[str]
+    selected_skill: str
     evidence: list[EvidenceItem]
     analysis_results: list[AnalysisResult]
+    skill_diagnostics: dict[str, Any]
     answer: str
     compliance: ComplianceDecision
     warnings: list[str]

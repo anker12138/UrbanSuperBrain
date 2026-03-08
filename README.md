@@ -12,10 +12,15 @@
   - 意图识别
   - 任务分解
   - 工具选择
-  - 检索与分析
+  - Skill 选择
+  - Skill 执行（检索与分析）
   - 回答合成
   - 合规审查
   - 自我反思
+- Skill 机制（新增）：
+  - `SkillRegistry` 统一管理技能
+  - 默认内置 `multimodal_retrieval_analysis` skill
+  - 预留多模态后端接口，可替换为 MCP/生产检索分析器
 - 记忆机制：短期（图状态）+ 长期（内存存储实现）
 
 ## 目录
@@ -30,6 +35,11 @@ src/urban_super_brain/
   compliance.py
   memory.py
   reflection.py
+  skills/
+    base.py
+    interfaces.py
+    multimodal_retrieval.py
+    registry.py
   tools/
     base.py
     retrieval.py

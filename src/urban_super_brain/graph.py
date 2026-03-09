@@ -12,6 +12,8 @@ from .skills import MultimodalRetrievalAnalysisSkill, SkillContext, SkillRegistr
 from .state import AgentState
 from .tools import CoarseRetriever, RawAnalysisTool, ToolRegistry
 from .tools.retrieval import build_demo_records
+from .tools.retrieval import VectorRetriever
+from .subagents import SkillDispatcher
 
 
 def _route_intent(state: AgentState) -> AgentState:
@@ -87,10 +89,16 @@ def _run_skill(state: AgentState, runtime: RuntimeContext) -> AgentState:
         return state
 
     skill = runtime.skill_registry.get(skill_name)
-    result = skill.execute(
+    dispatcher = getattr(runtime, "skill_dispatcher", None)
+    if dispatcher is None:
+        dispatcher = SkillDispatcher()
+
+    result = dispatcher.dispatch(
+        skill_name=skill_name,
+        skill=skill,
         query=state["query"],
         selected_modalities=selected_modalities,
-        context=SkillContext(settings=runtime.settings, tool_registry=runtime.registry),
+        runtime=runtime,
     )
 
     state["evidence"] = result.evidence
@@ -174,6 +182,11 @@ def build_agent_graph(settings: AgentSettings | None = None):
         modalities=list(ALL_MODALITIES),
     )
     registry.register(
+        "vector_retriever",
+        VectorRetriever(records=build_demo_records()),
+        modalities=list(ALL_MODALITIES),
+    )
+    registry.register(
         "raw_analysis",
         RawAnalysisTool(),
         modalities=list(ALL_MODALITIES),
@@ -190,6 +203,8 @@ def build_agent_graph(settings: AgentSettings | None = None):
         compliance_guard=ComplianceGuard(runtime_settings.compliance),
         reflection_engine=ReflectionEngine(),
     )
+    # attach a local synchronous skill dispatcher (MVP)
+    runtime.skill_dispatcher = SkillDispatcher()
 
     graph = StateGraph(AgentState)
     graph.add_node("intent_router", _route_intent)

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from ..models import EvidenceItem, Provenance, UnifiedRecord
 from .base import Retriever
+from .embeddings import DummyEmbeddings
+from .vectorstore import InMemoryVectorStore
 
 
 @dataclass(slots=True)
@@ -36,6 +38,39 @@ class CoarseRetriever(Retriever):
                 provenance=Provenance.model_validate(record.provenance.model_dump()),
             )
             for score, record in selected
+        ]
+
+
+@dataclass(slots=True)
+class VectorRetriever(Retriever):
+    records: list[UnifiedRecord]
+    embedder: DummyEmbeddings | None = None
+    vector_store: InMemoryVectorStore | None = None
+
+    def __post_init__(self):
+        if self.embedder is None:
+            self.embedder = DummyEmbeddings()
+        if self.vector_store is None:
+            self.vector_store = InMemoryVectorStore(records=list(self.records))
+
+    def retrieve(self, query: str, modalities: list[str], top_k: int) -> list[EvidenceItem]:
+        qvec = self.embedder.embed_text(query)
+        scored = self.vector_store.query(query_embedding=qvec, top_k=top_k, modalities=modalities)
+
+        # Fallback to coarse token overlap if no scored results
+        if not scored:
+            return CoarseRetriever(records=self.records).retrieve(query, modalities, top_k)
+
+        return [
+            EvidenceItem(
+                doc_id=record.doc_id,
+                modality=record.modality,
+                summary=record.summary,
+                score=score,
+                metadata=record.metadata,
+                provenance=Provenance.model_validate(record.provenance.model_dump()),
+            )
+            for score, record in scored
         ]
 
 
